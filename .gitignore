@@ -3,3 +3,5 @@
 dist/
 out/
 SHA256SUMS
+# Offline runtimes and driver from tools/fetch-prereqs.sh (about 190 MB of Microsoft installers)
+expressway-prereqs/

@@ -48,6 +48,16 @@ Scripts that install and configure BCEL Expressway payment kiosks on Windows 10/
 
 ຖ້າສະຄຣິບບອກໃຫ້ Restart ກໍ Restart ເຄື່ອງ ແລ້ວ Wrapper ຈະເປີດເອງຕອນ Login.
 
+### Runtime ແລະ driver ຈາກ USB (ບໍ່ຕ້ອງດາວໂຫຼດ)
+
+.NET, Visual C++ ແລະ Prolific driver ເອົາໃສ່ USB ໄວ້ກ່ອນໄດ້:
+
+1. ໃນເຄື່ອງທີ່ມີອິນເຕີເນັດ (Linux ຫຼື Git Bash): ແລ່ນ `tools/fetch-prereqs.sh` ຈະໄດ້ໂຟນເດີ `expressway-prereqs` (ປະມານ 190 MB, ກວດ SHA ໃຫ້ແລ້ວ)
+2. ສຳເນົາໂຟນເດີ `expressway-prereqs` ທັງໝົດ ໄປໄວ້ທີ່ root ຂອງ USB (ເຊັ່ນ `E:\expressway-prereqs`)
+3. ສຽບ USB ເຂົ້າ Kiosk ແລ້ວແລ່ນ `Install.cmd` ຕາມປົກກະຕິ: ສະຄຣິບຈະຫາໂຟນເດີນີ້ເອງ (ຫຼື `Install.cmd -PrereqPath E:\expressway-prereqs`)
+
+ແອັບ Expressway (payload) ຍັງຕ້ອງໃຊ້ GitHub token ແລະ ອິນເຕີເນັດ, ຫຼື ໃຊ້ `-PayloadPath <zip>`.
+
 ### ຕັ້ງຄ່າຂອງແຕ່ລະເຄື່ອງ (Expressway Settings / `Configure.cmd`)
 
 | ຊ່ອງ | ຄວາມໝາຍ |
@@ -108,8 +118,18 @@ SE Asia Standard Time, speaker unmuted at 80 % so the payment sound plays.
 3. Paste the GitHub token (fine-grained, *Contents: Read-only* on `expressway-kiosk-payload` only). It is never saved.
 4. Answer the kiosk questions, then run **Expressway Check** from the desktop: everything should be PASS.
 
-Options: `-PayloadPath <zip or folder>` (local payload, no token), `-PayloadVersion <tag>`, `-ConfigFile <kiosk.json>`,
-`-SkipDriver`, `-NoKioskSettings`, `-NoConfigure`. The installer is safe to run again; it keeps `C:\Expressway\kiosk.json`.
+Options: `-PayloadPath <zip or folder>` (local payload, no token), `-PrereqPath <folder>` (offline runtimes and driver),
+`-PayloadVersion <tag>`, `-ConfigFile <kiosk.json>`, `-SkipDriver`, `-NoKioskSettings`, `-NoConfigure`. The installer is
+safe to run again; it keeps `C:\Expressway\kiosk.json`.
+
+### Offline runtimes and driver (USB)
+
+`tools/fetch-prereqs.sh` (bash, curl, jq) downloads the five files in `config/prerequisites.json` into
+`expressway-prereqs/` (about 190 MB), checks their hashes and writes `SHA256SUMS` and a Lao/English `README.txt`.
+Copy that folder to the root of a USB stick. `Install.cmd` looks for it in `-PrereqPath`, then `<kit>\expressway-prereqs`,
+then `X:\expressway-prereqs` on every USB or local drive, and installs from it instead of downloading. The files get the
+same SHA and Microsoft-signature checks; one that fails is downloaded instead, and the USB copy is left alone.
+The payload still comes from GitHub, or from `-PayloadPath`.
 
 ### Configure a kiosk
 

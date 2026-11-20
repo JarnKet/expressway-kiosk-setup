@@ -4,3 +4,4 @@
 *.cmd text eol=crlf
 *.config text eol=crlf
 *.docx binary
+*.sh text eol=lf

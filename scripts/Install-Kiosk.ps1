@@ -4,7 +4,9 @@
 
 .DESCRIPTION
     1. Checks Windows and installs missing prerequisites: .NET Framework 4.6.2+, Visual C++ x86 runtime,
-       .NET Desktop Runtime 7 (x86) and the Prolific PL2303 driver.
+       .NET Desktop Runtime 7 (x86) and the Prolific PL2303 driver. Installers come from the offline folder made by
+       tools/fetch-prereqs.sh when there is one (-PrereqPath, <kit>\expressway-prereqs or X:\expressway-prereqs on a
+       USB stick or disk), otherwise they are downloaded.
     2. Downloads the private payload (Wrapper, Connector, debug DLLs) from GitHub, or uses -PayloadPath.
     3. Copies the apps to C:\Expressway, sets permissions and shortcuts.
     4. Applies kiosk settings: auto-start with a watchdog, no sleep, no update reboots in active hours,
@@ -16,10 +18,13 @@
     .\Install.cmd
 .EXAMPLE
     .\Install.cmd -PayloadPath D:\expressway-payload-2026.10.29.zip -ConfigFile D:\kiosks\T01.json
+.EXAMPLE
+    .\Install.cmd -PrereqPath E:\expressway-prereqs -PayloadPath E:\expressway-payload-2026.10.29.zip
 #>
 [CmdletBinding()]
 param(
     [string]$PayloadPath,
+    [string]$PrereqPath,
     [string]$PayloadVersion = 'latest',
     [string]$Token,
     [string]$ConfigFile,
@@ -40,6 +45,7 @@ $prereq = Get-KitConfig 'prerequisites.json'
 $root = Get-InstallRoot
 $work = Join-Path $env:TEMP ('expressway-setup-' + (Get-Date -Format 'yyyyMMddHHmmss'))
 $script:RebootNeeded = $false
+$script:PrereqDir = $null
 
 New-Item -ItemType Directory -Force -Path $work, (Join-Path $root 'logs') | Out-Null
 $transcript = Join-Path $root ('logs\setup-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
@@ -54,14 +60,19 @@ function Step-CheckWindows {
     $win
 }
 
+function Step-PrereqFolder {
+    Write-Step 'Offline prerequisites'
+    $script:PrereqDir = Find-PrereqFolder $PrereqPath $kit
+    if ($script:PrereqDir) { Write-Ok "Using offline files from $script:PrereqDir" }
+    else { Write-Note 'No expressway-prereqs folder found (kit folder or a drive root); the runtimes and driver will be downloaded' }
+}
+
 function Step-NetFramework {
     Write-Step '.NET Framework (Wrapper)'
     $release = Get-NetFrameworkRelease
     if ($release -ge $prereq.netFramework.minRelease) { Write-Ok ".NET Framework release $release is new enough"; return }
     $item = $prereq.netFramework.installer
-    $file = Join-Path $work $item.fileName
-    Write-Note "Downloading $($item.name)"
-    Save-WebFile -Url $item.url -Destination $file -RequireMicrosoftSignature
+    $file = Get-PrereqFile -Item $item -WorkDir $work -PrereqDir $script:PrereqDir -RequireMicrosoftSignature
     Write-Note "Installing $($item.name) (this takes a few minutes)"
     if ((Invoke-Installer $file $item.arguments $item.name) -eq 'reboot') { $script:RebootNeeded = $true }
     Write-Ok "$($item.name) installed"
@@ -70,9 +81,7 @@ function Step-NetFramework {
 function Step-VcRedist {
     Write-Step 'Visual C++ runtime x86 (CefSharp)'
     $item = $prereq.vcRedistX86
-    $file = Join-Path $work $item.fileName
-    Write-Note "Downloading $($item.name)"
-    Save-WebFile -Url $item.url -Destination $file -RequireMicrosoftSignature
+    $file = Get-PrereqFile -Item $item -WorkDir $work -PrereqDir $script:PrereqDir -RequireMicrosoftSignature
     if ((Invoke-Installer $file $item.arguments $item.name) -eq 'reboot') { $script:RebootNeeded = $true }
     Write-Ok "$($item.name): $(Get-VcRedistX86Version)"
 }
@@ -82,9 +91,7 @@ function Step-DotnetDesktop {
     $item = $prereq.dotnetDesktop
     $found = Get-DotnetDesktopX86Versions $item.major
     if ($found.Count -gt 0) { Write-Ok ("Already installed: {0}" -f ($found -join ', ')); return }
-    $file = Join-Path $work $item.fileName
-    Write-Note "Downloading $($item.name)"
-    Save-WebFile -Url $item.url -Destination $file -Sha512 $item.sha512 -RequireMicrosoftSignature
+    $file = Get-PrereqFile -Item $item -WorkDir $work -PrereqDir $script:PrereqDir -Sha512 $item.sha512 -RequireMicrosoftSignature
     if ((Invoke-Installer $file $item.arguments $item.name) -eq 'reboot') { $script:RebootNeeded = $true }
     Write-Ok "$($item.name) installed"
 }
@@ -94,10 +101,9 @@ function Step-ProlificDriver($Win) {
     if ($SkipDriver) { Write-Note 'Skipped (-SkipDriver)'; return }
     $item = $prereq.prolific.windows10
     if ($Win.Build -ge $prereq.prolific.windows11.minBuild) { $item = $prereq.prolific.windows11 }
-    $cab = Join-Path $work $item.fileName
     $dir = Join-Path $work 'prolific'
-    Write-Note "Downloading Prolific driver $($item.version) from the Microsoft Update Catalog"
-    Save-WebFile -Url $item.url -Destination $cab -Sha256 $item.sha256
+    $driver = [pscustomobject]@{ name = "Prolific driver $($item.version) from the Microsoft Update Catalog"; url = $item.url; fileName = $item.fileName }
+    $cab = Get-PrereqFile -Item $driver -WorkDir $work -PrereqDir $script:PrereqDir -Sha256 $item.sha256
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     & expand.exe -F:* $cab $dir | Out-Null
     $inf = Get-ChildItem -Path $dir -Filter '*.inf' | Select-Object -First 1
@@ -299,6 +305,7 @@ function Step-Configure {
 try {
     Enable-ModernTls
     $win = Step-CheckWindows
+    Step-PrereqFolder
     Step-NetFramework
     Step-VcRedist
     Step-DotnetDesktop

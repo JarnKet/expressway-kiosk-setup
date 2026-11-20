@@ -41,4 +41,6 @@ Each kiosk's own settings are kept in `C:\Expressway\kiosk.json` and re-applied 
 ## Offline (USB)
 
 Copy the zip next to the kit and run `Install.cmd -PayloadPath D:\expressway-payload-2026.10.29.zip`.
-The Microsoft runtimes and the Prolific driver are still downloaded, so the kiosk needs internet for now.
+For the Microsoft runtimes and the Prolific driver, run `tools/fetch-prereqs.sh` and copy the `expressway-prereqs`
+folder to the root of the USB stick (or next to the kit). `Install.cmd` finds it by itself, or takes
+`-PrereqPath E:\expressway-prereqs`. With both on the USB the kiosk needs no internet.

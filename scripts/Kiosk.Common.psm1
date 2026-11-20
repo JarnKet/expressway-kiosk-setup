@@ -212,18 +212,89 @@ function Save-WebFile {
             Start-Sleep -Seconds (5 * $attempt)
         }
     }
-    if ($Sha256 -and (Get-FileHashHex $Destination 'SHA256') -ne $Sha256.ToLowerInvariant()) {
-        Remove-Item $Destination -Force
-        throw "SHA-256 mismatch for $Url"
+    Assert-FileIntegrity -Path $Destination -Source $Url -Sha256 $Sha256 -Sha512 $Sha512 -RequireMicrosoftSignature:$RequireMicrosoftSignature
+}
+
+# Checks a downloaded or copied file. Deletes it and throws when it is wrong, so pass a working copy.
+function Assert-FileIntegrity {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [string]$Source = $Path,
+        [string]$Sha256,
+        [string]$Sha512,
+        [switch]$RequireMicrosoftSignature
+    )
+    if ($Sha256 -and (Get-FileHashHex $Path 'SHA256') -ne $Sha256.ToLowerInvariant()) {
+        Remove-Item $Path -Force
+        throw "SHA-256 mismatch for $Source"
     }
-    if ($Sha512 -and (Get-FileHashHex $Destination 'SHA512') -ne $Sha512.ToLowerInvariant()) {
-        Remove-Item $Destination -Force
-        throw "SHA-512 mismatch for $Url"
+    if ($Sha512 -and (Get-FileHashHex $Path 'SHA512') -ne $Sha512.ToLowerInvariant()) {
+        Remove-Item $Path -Force
+        throw "SHA-512 mismatch for $Source"
     }
-    if ($RequireMicrosoftSignature -and -not (Test-MicrosoftSignature $Destination)) {
-        Remove-Item $Destination -Force
-        throw "$Destination is not signed by Microsoft"
+    if ($RequireMicrosoftSignature -and -not (Test-MicrosoftSignature $Path)) {
+        Remove-Item $Path -Force
+        throw "$Source is not signed by Microsoft"
     }
+}
+
+# ---------------------------------------------------------------- offline prerequisites (USB)
+
+$script:PrereqFolderName = 'expressway-prereqs'
+
+# Where tools/fetch-prereqs.sh output is: -PrereqPath, else <kit>\expressway-prereqs, else X:\expressway-prereqs
+# at the root of a USB stick or local disk (USB hard disks report as fixed, so both types). $null when there is none.
+function Find-PrereqFolder([string]$Explicit, [string]$KitRoot = $script:KitRoot) {
+    if ($Explicit) {
+        if (-not (Test-Path $Explicit -PathType Container)) { throw "Prerequisite folder not found: $Explicit" }
+        return (Resolve-Path $Explicit).Path
+    }
+    $candidates = New-Object System.Collections.Generic.List[string]
+    $candidates.Add((Join-Path $KitRoot $script:PrereqFolderName))
+    if ($script:OnWindows) {
+        foreach ($disk in @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=2 OR DriveType=3' -ErrorAction SilentlyContinue)) {
+            $candidates.Add((Join-Path ($disk.DeviceID + '\') $script:PrereqFolderName))
+        }
+    }
+    foreach ($dir in $candidates) {
+        if (Test-Path $dir -PathType Container) { return (Resolve-Path $dir).Path }
+    }
+    $null
+}
+
+# Puts a prerequisite into $WorkDir and returns its path: the offline copy when it is there and passes
+# the checks, otherwise a download. The offline file itself is never changed or deleted.
+function Get-PrereqFile {
+    param(
+        [Parameter(Mandatory)]$Item,
+        [Parameter(Mandatory)][string]$WorkDir,
+        [string]$PrereqDir,
+        [string]$Sha256,
+        [string]$Sha512,
+        [switch]$RequireMicrosoftSignature
+    )
+    $name = [string](Get-JsonValue $Item 'fileName')
+    $label = [string](Get-JsonValue $Item 'name' $name)
+    $destination = Join-Path $WorkDir $name
+    $checks = @{ Sha256 = $Sha256; Sha512 = $Sha512; RequireMicrosoftSignature = $RequireMicrosoftSignature }
+    if ($PrereqDir) {
+        $local = Join-Path $PrereqDir $name
+        if (Test-Path $local -PathType Leaf) {
+            try {
+                Copy-Item -Path $local -Destination $destination -Force -ErrorAction Stop
+                Assert-FileIntegrity -Path $destination -Source $local @checks
+                Write-Note "Using the offline copy $local"
+                return $destination
+            } catch {
+                Write-Problem "$($_.Exception.Message); downloading it instead"
+            }
+        } else {
+            Write-Note "$name is not in $PrereqDir; downloading it"
+        }
+    }
+    Write-Note "Downloading $label"
+    Save-WebFile -Url ([string](Get-JsonValue $Item 'url')) -Destination $destination @checks
+    $destination
 }
 
 # Runs an installer and returns 'ok' or 'reboot'. Throws on failure.

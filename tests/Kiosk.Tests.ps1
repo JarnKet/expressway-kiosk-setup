@@ -1,6 +1,7 @@
 # Pester 5 tests. Run: Invoke-Pester ./tests
 # They cover the parts that don't need Windows: config editing, ClientSetting JSON, manifests,
-# environments, the payload builder, and Configure-Kiosk.ps1 run non-interactively against a temp folder.
+# environments, the payload builder, offline prerequisites, and Configure-Kiosk.ps1 run non-interactively
+# against a temp folder.
 
 BeforeAll {
     $script:Kit = Split-Path -Parent $PSScriptRoot
@@ -215,5 +216,47 @@ Describe 'Configure-Kiosk.ps1 (non-interactive)' {
         $saved.environment | Should -Be 'Custom'
         $saved.url | Should -Be 'https://staging.example.invalid/'
         $saved.remoteDebuggingPort | Should -Be 9222
+    }
+}
+
+Describe 'Offline prerequisites' {
+    BeforeEach {
+        $script:Usb = Join-Path $TestDrive 'usb'
+        $script:Work = Join-Path $TestDrive 'work'
+        Remove-Item $script:Usb, $script:Work -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $script:Usb, $script:Work | Out-Null
+        Set-Content -Path (Join-Path $script:Usb 'driver.cab') -Value 'cab bytes' -NoNewline
+        $script:Hash = Get-FileHashHex (Join-Path $script:Usb 'driver.cab')
+        $script:Item = [pscustomobject]@{ name = 'Test driver'; url = 'https://example.invalid/driver.cab'; fileName = 'driver.cab' }
+        Mock Save-WebFile -ModuleName Kiosk.Common { Set-Content -Path $Destination -Value 'downloaded' -NoNewline }
+    }
+
+    It 'uses the offline copy when its hash matches' {
+        $file = Get-PrereqFile -Item $script:Item -WorkDir $script:Work -PrereqDir $script:Usb -Sha256 $script:Hash 6>$null
+        $file | Should -Be (Join-Path $script:Work 'driver.cab')
+        Get-Content $file -Raw | Should -Be 'cab bytes'
+        Should -Invoke Save-WebFile -ModuleName Kiosk.Common -Times 0 -Exactly
+    }
+
+    It 'downloads instead when the offline copy is wrong, and leaves the USB file alone' {
+        $file = Get-PrereqFile -Item $script:Item -WorkDir $script:Work -PrereqDir $script:Usb -Sha256 ('0' * 64) 6>$null
+        Get-Content $file -Raw | Should -Be 'downloaded'
+        Get-Content (Join-Path $script:Usb 'driver.cab') -Raw | Should -Be 'cab bytes'
+        Should -Invoke Save-WebFile -ModuleName Kiosk.Common -Times 1 -Exactly
+    }
+
+    It 'downloads when there is no offline folder, or the file is not in it' {
+        Get-PrereqFile -Item $script:Item -WorkDir $script:Work -PrereqDir '' 6>$null | Out-Null
+        Remove-Item (Join-Path $script:Usb 'driver.cab')
+        Get-PrereqFile -Item $script:Item -WorkDir $script:Work -PrereqDir $script:Usb 6>$null | Out-Null
+        Should -Invoke Save-WebFile -ModuleName Kiosk.Common -Times 2 -Exactly
+    }
+
+    It 'finds the folder from -PrereqPath, then next to the kit' {
+        Find-PrereqFolder $script:Usb $TestDrive | Should -Be (Resolve-Path $script:Usb).Path
+        { Find-PrereqFolder (Join-Path $TestDrive 'missing') $TestDrive } | Should -Throw '*not found*'
+        $kitLocal = Join-Path $TestDrive 'expressway-prereqs'
+        New-Item -ItemType Directory -Force -Path $kitLocal | Out-Null
+        Find-PrereqFolder '' $TestDrive | Should -Be (Resolve-Path $kitLocal).Path
     }
 }
