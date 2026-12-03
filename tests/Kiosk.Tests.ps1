@@ -17,6 +17,34 @@ Describe 'ConvertFrom-LenientJson' {
     }
 }
 
+Describe 'Get-StrictJsonProblem' {
+    It 'passes strict JSON' {
+        Get-StrictJsonProblem '{ "staticQrId": "qr1", "list": [1, 2] }' | Should -BeNullOrEmpty
+    }
+
+    It 'flags the trailing comma the Wrapper config uses' {
+        Get-StrictJsonProblem '{ "staticQrId": "qr1", }' | Should -Be 'trailing comma'
+        Get-StrictJsonProblem '{ "list": [1, 2,] }' | Should -Be 'trailing comma'
+    }
+
+    It 'ignores a comma before a brace inside a string value' {
+        Get-StrictJsonProblem '{ "note": "a,}", "q": "x\",]" }' | Should -BeNullOrEmpty
+    }
+
+    It 'flags invalid and empty text without echoing it' {
+        $reason = Get-StrictJsonProblem '{ "onepayKey": "secret-value-123" '
+        $reason | Should -Be 'not valid JSON'
+        $reason | Should -Not -Match 'secret-value'
+        Get-StrictJsonProblem '' | Should -Be 'empty'
+    }
+
+    It 'passes what Configure writes, keeping onepayKey' {
+        $json = New-ClientSettingJson '{ "onepayKey": "abc", }' 'T01' 'qr1' 'COM3'
+        Get-StrictJsonProblem $json | Should -BeNullOrEmpty
+        ($json | ConvertFrom-Json).onepayKey | Should -Be 'abc'
+    }
+}
+
 Describe 'Wrapper settings' {
     BeforeEach {
         $script:Config = Join-Path $TestDrive 'BCELOnePayTerminal.exe.config'

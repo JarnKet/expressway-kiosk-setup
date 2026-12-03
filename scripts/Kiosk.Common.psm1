@@ -35,6 +35,19 @@ function ConvertFrom-LenientJson([string]$Text) {
     $clean | ConvertFrom-Json
 }
 
+function Get-StrictJsonProblem([string]$Text) {
+    # The kiosk page reads ClientSetting with the browser's strict JSON.parse, which refuses the
+    # trailing comma that Newtonsoft (the Wrapper) and PowerShell 7's ConvertFrom-Json both accept,
+    # so a trailing comma is looked for explicitly, outside string values. It is checked before
+    # parsing so Windows PowerShell 5.1 (whose parser rejects it) gives the same reason as 7.
+    # Returns $null for strict JSON, else a short reason. Never echoes the text (it can hold onepayKey).
+    if (-not $Text -or -not $Text.Trim()) { return 'empty' }
+    $withoutStrings = [regex]::Replace($Text, '"(?:[^"\\]|\\.)*"', '""')
+    if ([regex]::IsMatch($withoutStrings, ',\s*[}\]]')) { return 'trailing comma' }
+    try { $null = $Text | ConvertFrom-Json -ErrorAction Stop } catch { return 'not valid JSON' }
+    return $null
+}
+
 function Read-JsonFile([string]$Path) {
     ConvertFrom-LenientJson ([System.IO.File]::ReadAllText($Path))
 }
